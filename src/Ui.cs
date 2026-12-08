@@ -61,12 +61,17 @@ namespace VpnStar
 
         public static Border Card(UIElement child)
         {
+            return Card(child, 16);
+        }
+
+        public static Border Card(UIElement child, double padding)
+        {
             Border b = new Border();
-            b.CornerRadius = new CornerRadius(22);
+            b.CornerRadius = new CornerRadius(20);
             b.Background = PanelBg;
             b.BorderBrush = PanelBorder;
             b.BorderThickness = new Thickness(1);
-            b.Padding = new Thickness(16);
+            b.Padding = new Thickness(padding);
             b.Child = child;
             return b;
         }
@@ -140,7 +145,7 @@ namespace VpnStar
             tb.BorderThickness = new Thickness(0);
             tb.FontSize = 15;
             tb.VerticalContentAlignment = VerticalAlignment.Center;
-            tb.Padding = new Thickness(2, 10, 2, 10);
+            tb.Padding = new Thickness(2, 8, 2, 8);
             tb.Template = HostTemplate(typeof(TextBox));
             if (ltr) tb.FlowDirection = FlowDirection.LeftToRight;
             tb.TextChanged += delegate { if (changed != null) changed(tb.Text); };
@@ -157,7 +162,7 @@ namespace VpnStar
             pb.BorderThickness = new Thickness(0);
             pb.FontSize = 15;
             pb.VerticalContentAlignment = VerticalAlignment.Center;
-            pb.Padding = new Thickness(2, 10, 2, 10);
+            pb.Padding = new Thickness(2, 8, 2, 8);
             pb.Template = HostTemplate(typeof(PasswordBox));
             pb.FlowDirection = FlowDirection.LeftToRight;
             pb.PasswordChanged += delegate { if (changed != null) changed(pb.Password); };
@@ -188,7 +193,7 @@ namespace VpnStar
             box.Background = FieldBg;
             box.BorderBrush = FieldBorder;
             box.BorderThickness = new Thickness(1);
-            box.MinHeight = 46;
+            box.MinHeight = 42;
             box.Child = grid;
             input.GotKeyboardFocus += delegate { box.BorderBrush = Red; };
             input.LostKeyboardFocus += delegate { box.BorderBrush = FieldBorder; };
@@ -198,9 +203,9 @@ namespace VpnStar
         public static StackPanel Labeled(string label, UIElement box)
         {
             StackPanel sp = new StackPanel();
-            sp.Margin = new Thickness(0, 0, 0, 10);
-            TextBlock l = T(label, 12, false, Muted);
-            l.Margin = new Thickness(4, 0, 4, 4);
+            sp.Margin = new Thickness(0, 0, 0, 8);
+            TextBlock l = T(label, 11, false, Muted);
+            l.Margin = new Thickness(4, 0, 4, 2);
             sp.Children.Add(l);
             sp.Children.Add(box);
             return sp;

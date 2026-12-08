@@ -29,6 +29,9 @@ namespace VpnStar
         private TextBlock logText;
         private ScrollViewer logScroll;
 
+        private bool serversOpen, linksOpen;     // the two collapsible sections of the home screen
+        private TextBlock serversSummary;
+
         private System.Windows.Forms.NotifyIcon tray;
         private bool exiting;
 
@@ -43,10 +46,11 @@ namespace VpnStar
             country = S.Country;
 
             Title = "VPN STAR";
-            Width = 440;
-            Height = 820;
-            MinWidth = 380;
-            MinHeight = 560;
+            Width = 400;
+            Height = 540;
+            MinWidth = 360;
+            MinHeight = 320;
+            MaxHeight = SystemParameters.WorkArea.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = new LinearGradientBrush(Color.FromRgb(0x3A, 0x05, 0x05), Color.FromRgb(0x1C, 0x02, 0x02), 90);
             FontFamily = new FontFamily("Segoe UI, Tahoma, Arial");
@@ -197,7 +201,16 @@ namespace VpnStar
         private void Render()
         {
             FlowDirection = Str.Lang == "fa" ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-            connectBtn = null; pill = null; errText = null; logText = null; logScroll = null;
+            connectBtn = null; pill = null; errText = null; logText = null; logScroll = null; serversSummary = null;
+            if (screen == Screen.Home)
+            {
+                SizeToContent = SizeToContent.Height;     // the window fits the content, no scrolling needed
+            }
+            else
+            {
+                SizeToContent = SizeToContent.Manual;
+                Height = Math.Min(620, SystemParameters.WorkArea.Height);
+            }
             switch (screen)
             {
                 case Screen.Home: Content = BuildHome(); break;
@@ -216,111 +229,171 @@ namespace VpnStar
             p.Children.Add(e);
         }
 
+        private string SummaryText()
+        {
+            return Countries.NameOf(country) + "  \u2022  " + proto.Label();
+        }
+
+        /// <summary>A card with a header (title, optional summary, arrow) that opens and closes its content.</summary>
+        private UIElement Section(string title, TextBlock summary, UIElement content, bool open, Action<bool> changed)
+        {
+            Grid head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            TextBlock t = Ui.T(title, 14, true, Ui.TextB);
+            Grid.SetColumn(t, 0);
+            head.Children.Add(t);
+            if (summary != null)
+            {
+                summary.Margin = new Thickness(10, 0, 10, 0);
+                summary.TextTrimming = TextTrimming.CharacterEllipsis;
+                summary.TextWrapping = TextWrapping.NoWrap;
+                Grid.SetColumn(summary, 1);
+                head.Children.Add(summary);
+            }
+            System.Windows.Shapes.Path chevron = Ui.Icon(Icons.Chevron, Ui.Muted, 20);
+            RotateTransform rot = new RotateTransform(open ? 180 : 0);
+            chevron.RenderTransformOrigin = new Point(0.5, 0.5);
+            chevron.RenderTransform = rot;
+            Grid.SetColumn(chevron, 2);
+            head.Children.Add(chevron);
+
+            Border headBorder = new Border();
+            headBorder.Padding = new Thickness(14, 11, 14, 11);
+            headBorder.Background = Brushes.Transparent;
+            headBorder.Cursor = Cursors.Hand;
+            headBorder.Child = head;
+
+            Border body = new Border();
+            body.Padding = new Thickness(14, 0, 14, 12);
+            body.Child = content;
+            body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+
+            headBorder.MouseLeftButtonUp += delegate
+            {
+                bool now = body.Visibility != Visibility.Visible;
+                body.Visibility = now ? Visibility.Visible : Visibility.Collapsed;
+                rot.Angle = now ? 180 : 0;
+                if (changed != null) changed(now);
+            };
+
+            StackPanel inner = new StackPanel();
+            inner.Children.Add(headBorder);
+            inner.Children.Add(body);
+            Border card = new Border();
+            card.CornerRadius = new CornerRadius(18);
+            card.Background = Ui.PanelBg;
+            card.BorderBrush = Ui.PanelBorder;
+            card.BorderThickness = new Thickness(1);
+            card.Child = inner;
+            return card;
+        }
+
         private UIElement BuildHome()
         {
             StackPanel sp = new StackPanel();
-            sp.Margin = new Thickness(18, 10, 18, 18);
+            sp.Margin = new Thickness(14, 6, 14, 12);
             sp.MaxWidth = 460;
 
-            // top bar: log (start) and settings (end)
+            // header row: log (start) | logo | settings (end)
             Grid top = new Grid();
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Border logBtn = Ui.IconButton(Icons.List, delegate { GoTo(Screen.Log); });
             Border setBtn = Ui.IconButton(Icons.Tune, delegate { GoTo(Screen.Settings); });
+            logBtn.VerticalAlignment = VerticalAlignment.Top;
+            setBtn.VerticalAlignment = VerticalAlignment.Top;
             Grid.SetColumn(logBtn, 0);
             Grid.SetColumn(setBtn, 2);
             top.Children.Add(logBtn);
             top.Children.Add(setBtn);
-            Add(sp, top, 6);
-
-            // logo
             ImageSource logo = Assets.Logo();
             if (logo != null)
             {
                 Image img = new Image();
                 img.Source = logo;
-                img.Height = 170;
+                img.Height = 92;
                 img.Stretch = Stretch.Uniform;
                 img.HorizontalAlignment = HorizontalAlignment.Center;
-                Add(sp, img, 12);
+                Grid.SetColumn(img, 1);
+                top.Children.Add(img);
             }
+            Add(sp, top, 4);
 
             // status pill
             pill = new Border();
             pill.CornerRadius = new CornerRadius(20);
             pill.Background = Ui.FieldBg;
             pill.BorderThickness = new Thickness(1);
-            pill.Padding = new Thickness(16, 7, 16, 7);
+            pill.Padding = new Thickness(14, 5, 14, 5);
             pill.HorizontalAlignment = HorizontalAlignment.Center;
             StackPanel pillRow = new StackPanel();
             pillRow.Orientation = Orientation.Horizontal;
             dot = new System.Windows.Shapes.Ellipse();
-            dot.Width = 10;
-            dot.Height = 10;
+            dot.Width = 9;
+            dot.Height = 9;
             dot.Margin = new Thickness(0, 0, 8, 0);
             dot.VerticalAlignment = VerticalAlignment.Center;
-            pillText = Ui.T("", 14, true, Ui.Red);
+            pillText = Ui.T("", 13, true, Ui.Red);
             pillRow.Children.Add(dot);
             pillRow.Children.Add(pillText);
             pill.Child = pillRow;
-            Add(sp, pill, 14);
+            Add(sp, pill, 10);
 
             // the main button: red when disconnected, amber while connecting, green when connected
             StackPanel btnContent = new StackPanel();
             btnContent.Orientation = Orientation.Horizontal;
             btnContent.HorizontalAlignment = HorizontalAlignment.Center;
             btnContent.VerticalAlignment = VerticalAlignment.Center;
-            System.Windows.Shapes.Path pw = Ui.Icon(Icons.Power, Ui.White, 26);
+            System.Windows.Shapes.Path pw = Ui.Icon(Icons.Power, Ui.White, 24);
             pw.Margin = new Thickness(0, 0, 10, 0);
-            connectText = Ui.T("", 18, true, Ui.White);
+            connectText = Ui.T("", 17, true, Ui.White);
             btnContent.Children.Add(pw);
             btnContent.Children.Add(connectText);
-            connectBtn = Ui.Btn(btnContent, Ui.Red, 31, 62, OnConnect);
+            connectBtn = Ui.Btn(btnContent, Ui.Red, 25, 50, OnConnect);
             Add(sp, connectBtn, 8);
 
             errText = Ui.T("", 12, false, Ui.ErrorB);
             errText.Visibility = Visibility.Collapsed;
-            Add(sp, errText, 8);
+            Add(sp, errText, 6);
 
             // login card
             StackPanel login = new StackPanel();
             login.Children.Add(Ui.Labeled(Str.Get("username"), Ui.FieldBox(Ui.Tb(user, true, delegate (string v) { user = v; }), Icons.Person)));
             login.Children.Add(Ui.Labeled(Str.Get("password"), Ui.FieldBox(Ui.Pb(pass, delegate (string v) { pass = v; }), Icons.Lock)));
             login.Children.Add(Ui.Check(saveLogin, Str.Get("remember_login"), delegate (bool v) { saveLogin = v; }));
-            Add(sp, Ui.Card(login), 14);
+            Add(sp, Ui.Card(login, 12), 10);
 
-            // country + protocol card
+            // section 1 (closed by default): country and protocol
             StackPanel servers = new StackPanel();
             servers.Children.Add(BuildCountryPicker());
-            TextBlock protoLabel = Ui.T(Str.Get("protocol"), 12, false, Ui.Muted);
-            protoLabel.Margin = new Thickness(4, 0, 4, 6);
+            TextBlock protoLabel = Ui.T(Str.Get("protocol"), 11, false, Ui.Muted);
+            protoLabel.Margin = new Thickness(4, 0, 4, 4);
             servers.Children.Add(protoLabel);
             foreach (Proto p in new Proto[] { Proto.L2TP, Proto.SSTP, Proto.PPTP })
             {
                 Proto pp = p;
-                string title = pp.Label() + (pp == Proto.L2TP ? "  ★ " + Str.Get("recommended") : "");
+                string title = pp.Label() + (pp == Proto.L2TP ? "  \u2605 " + Str.Get("recommended") : "");
                 string sub = null;
                 Brush subBrush = Ui.Muted;
                 if (!pp.Ready()) sub = Str.Get("coming_soon");
                 if (pp.Emergency()) { sub = Str.Get("emergency"); subBrush = Ui.ErrorB; }
                 servers.Children.Add(Ui.RadioRow(title, sub, subBrush, proto == pp, delegate { proto = pp; Render(); }));
             }
-            Add(sp, Ui.Card(servers), 14);
+            serversSummary = Ui.T(SummaryText(), 11, false, Ui.Muted);
+            Add(sp, Section(Str.Get("country_protocol"), serversSummary, servers, serversOpen, delegate (bool o) { serversOpen = o; }), 10);
 
-            // links: website and Telegram bot
+            // section 2 (closed by default): buy an account - website and Telegram bot
             StackPanel links = new StackPanel();
-            links.Children.Add(Ui.T(Str.Get("get_account"), 16, true, Ui.TextB));
-            ((FrameworkElement)links.Children[0]).Margin = new Thickness(0, 0, 0, 10);
             links.Children.Add(LinkRow(Icons.Globe, Str.Get("website"), "https://www.vipshopstar.com"));
             links.Children.Add(LinkRow(Icons.Send, Str.Get("telegram_bot"), "https://t.me/vpnstaropen_bot"));
-            Add(sp, Ui.Card(links), 10);
-
             Version asmVer = Assembly.GetExecutingAssembly().GetName().Version;
             TextBlock ver = Ui.T("VPN STAR  v" + asmVer.Major + "." + asmVer.Minor + "." + asmVer.Build, 11, false, Ui.Muted);
             ver.HorizontalAlignment = HorizontalAlignment.Center;
-            Add(sp, ver, 8);
+            links.Children.Add(ver);
+            Add(sp, Section(Str.Get("get_account"), null, links, linksOpen, delegate (bool o) { linksOpen = o; }), 4);
 
             ScrollViewer sv = new ScrollViewer();
             sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -444,6 +517,7 @@ namespace VpnStar
                 S.Country = code;
                 Save();
                 current.Text = Countries.NameOf(code);
+                if (serversSummary != null) serversSummary.Text = SummaryText();
                 pop.IsOpen = false;
             };
             return row;
