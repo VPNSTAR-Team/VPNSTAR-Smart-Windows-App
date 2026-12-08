@@ -81,6 +81,14 @@ namespace VpnStar
 
         private static string PsQuote(string s) { return "'" + s.Replace("'", "''") + "'"; }
 
+        private static string FirstLine(string text)
+        {
+            string t = (text ?? "").Trim();
+            int i = t.IndexOfAny(new char[] { '\r', '\n' });
+            if (i > 0) t = t.Substring(0, i).Trim();
+            return t.Length > 220 ? t.Substring(0, 220) : t;
+        }
+
         // ------------------------------------------------------------------ profile
 
         private static bool HasCmdlet()
@@ -103,13 +111,22 @@ namespace VpnStar
             Hangup();
             if (HasCmdlet())
             {
-                string cmd = "Add-VpnConnection -Name " + PsQuote(ProfileName) +
-                             " -ServerAddress " + PsQuote(serverAddress) +
-                             " -TunnelType L2tp -L2tpPsk " + PsQuote(psk) +
-                             " -AuthenticationMethod MSChapv2 -EncryptionLevel Optional -Force";
+                string name = PsQuote(ProfileName);
+                string settings = " -ServerAddress " + PsQuote(serverAddress) +
+                                  " -TunnelType L2tp -L2tpPsk " + PsQuote(psk) +
+                                  " -AuthenticationMethod MSChapv2 -EncryptionLevel Optional -Force";
+                // "Add-VpnConnection -Force" does NOT replace an existing profile, so remove it first
+                // (a profile from an earlier run or version may still exist).
+                string cmd = "$ErrorActionPreference='SilentlyContinue'; Remove-VpnConnection -Name " + name + " -Force; " +
+                             "$ErrorActionPreference='Stop'; Add-VpnConnection -Name " + name + settings;
                 string o;
                 int rc = PowerShell(cmd, out o);
-                if (rc != 0) throw new IOException("Could not create the VPN connection: " + o.Trim());
+                if (rc != 0 && o.IndexOf("already", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    // could not remove it: update the existing profile instead
+                    rc = PowerShell("Set-VpnConnection -Name " + name + settings, out o);
+                }
+                if (rc != 0) throw new IOException("Could not create the VPN connection: " + FirstLine(o));
             }
             else
             {
