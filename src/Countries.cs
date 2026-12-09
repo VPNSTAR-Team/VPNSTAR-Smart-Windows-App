@@ -22,7 +22,7 @@ namespace VpnStar
                 default: return "PPTP";
             }
         }
-        public static bool Ready(this Proto p) { return p == Proto.L2TP; }
+        public static bool Ready(this Proto p) { return p == Proto.L2TP || p == Proto.SSTP; }
         public static bool Emergency(this Proto p) { return p == Proto.PPTP; }
     }
 

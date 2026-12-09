@@ -71,6 +71,7 @@ namespace VpnStar
             {
                 Vpn.Hangup();
                 KillSwitch.Remove();
+                HostsPin.Unpin();
             });
             cleanup.IsBackground = true;
             cleanup.Start();
@@ -107,6 +108,7 @@ namespace VpnStar
             exiting = true;
             C.StopAndWait(10000);
             KillSwitch.Remove();
+            HostsPin.Unpin();
             tray.Visible = false;
             tray.Dispose();
             Application.Current.Shutdown();

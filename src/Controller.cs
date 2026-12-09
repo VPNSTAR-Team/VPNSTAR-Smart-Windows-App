@@ -98,7 +98,17 @@ namespace VpnStar
                         IPAddress ip = Resolve(host);
                         Log.D("Server " + host + " -> " + ip);
                         if (s.KillSwitch) KillSwitch.Apply(new IPAddress[] { ip });
-                        Vpn.CreateProfile(ip.ToString(), s.Psk);
+                        if (proto == Proto.SSTP)
+                        {
+                            // Windows validates the server certificate against the NAME, so it must dial the name.
+                            // With the kill switch on, pin the name to the IP address that the firewall rules allow.
+                            if (s.KillSwitch) HostsPin.Pin(host, ip);
+                            Vpn.CreateProfileSstp(host);
+                        }
+                        else
+                        {
+                            Vpn.CreateProfile(ip.ToString(), s.Psk);
+                        }
                         string output;
                         int code = Vpn.Dial(user, pass, out output);
                         if (stop) break;
@@ -119,7 +129,10 @@ namespace VpnStar
                         }
                         else
                         {
-                            Log.D("Error: " + Vpn.Explain(code, output));
+                            string hint = proto == Proto.SSTP
+                                ? " - SSTP: check that the server certificate is valid, trusted by Windows and issued for this name, and that TCP 443 is open"
+                                : "";
+                            Log.D("Error: " + Vpn.Explain(code, output) + hint);
                             Vpn.Hangup();
                         }
                     }
@@ -173,6 +186,7 @@ namespace VpnStar
 
             Vpn.Hangup();
             KillSwitch.Remove();       // never leave the user without Internet once we have stopped
+            HostsPin.Unpin();
             if (failed.Length > 0) { Log.D("Stopped: " + failed); SetState(VpnState.Error); }
             else SetState(VpnState.Idle);
         }

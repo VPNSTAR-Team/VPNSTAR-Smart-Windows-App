@@ -22,6 +22,7 @@ namespace VpnStar
                 {
                     try { Log.D("Unexpected error: " + e.ExceptionObject); } catch (Exception) { }
                     try { KillSwitch.Remove(); } catch (Exception) { }
+                    try { HostsPin.Unpin(); } catch (Exception) { }
                 };
 
                 Application app = new Application();

@@ -10,7 +10,7 @@ Windows version of the VPN STAR Android app (same look and features).
   "authentication failed" retry for 2 minutes, saved login (encrypted with Windows DPAPI), kill switch
   (Windows Firewall rules named `VPNSTAR-KS`), Persian/English UI, log screen.
 - The app asks for administrator rights (needed for VPN profile, MTU/DNS and firewall changes).
-- SSTP and PPTP are listed as "coming soon", exactly like in the Android app.
+- SSTP uses the Windows built-in SSTP client (the server certificate must be trusted by Windows and match the name). PPTP is listed as "coming soon".
 
 ## Build the installer (no Windows PC needed)
 1. Put everything of this folder (including `.github`) in a GitHub repository.
