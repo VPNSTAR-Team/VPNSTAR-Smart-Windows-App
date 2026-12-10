@@ -9,7 +9,7 @@ namespace VpnStar
         public Country(string code, string fa, string en) { Code = code; Fa = fa; En = en; }
     }
 
-    internal enum Proto { L2TP, SSTP, PPTP }
+    internal enum Proto { Smart, L2TP, SSTP, PPTP }
 
     internal static class ProtoExt
     {
@@ -17,12 +17,15 @@ namespace VpnStar
         {
             switch (p)
             {
+                case Proto.Smart: return "Smart";
                 case Proto.L2TP: return "L2TP/IPsec";
                 case Proto.SSTP: return "SSTP";
                 default: return "PPTP";
             }
         }
-        public static bool Ready(this Proto p) { return p == Proto.L2TP || p == Proto.SSTP; }
+        /// <summary>Name shown in the UI (the Smart protocol is translated).</summary>
+        public static string DisplayName(this Proto p) { return p == Proto.Smart ? Str.Get("smart_protocol") : p.Label(); }
+        public static bool Ready(this Proto p) { return p == Proto.Smart || p == Proto.L2TP || p == Proto.SSTP; }
         public static bool Emergency(this Proto p) { return p == Proto.PPTP; }
     }
 
@@ -64,6 +67,14 @@ namespace VpnStar
             new Country("in", "هند", "India"),
             new Country("au", "استرالیا", "Australia"),
         };
+
+        /// <summary>ISO 3166 code used for the flag (our sub-domain codes differ for UK and Finland).</summary>
+        public static string IsoOf(string code)
+        {
+            if (code == "uk") return "GB";
+            if (code == "fn") return "FI";
+            return code.ToUpperInvariant();
+        }
 
         public static string NameOf(string code)
         {

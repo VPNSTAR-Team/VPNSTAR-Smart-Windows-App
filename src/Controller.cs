@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace VpnStar
@@ -15,6 +16,17 @@ namespace VpnStar
         private const int AuthRetryDelayMs = 5000;
 
         public event Action StateChanged;
+
+        // shown by the UI
+        private const int SmartRounds = 2;            // failed rounds before the Smart protocol switches
+        private const int SmartMaxMs = 75000;         // ... or this much time on one protocol
+        public volatile string FlagIso = "";          // ISO country code of the server we are connected to
+        public volatile int Notice;                   // 1 = the account has expired (login keeps failing)
+        private long connectedTicks;                  // UTC ticks when the connection came up (0 = not connected)
+        public DateTime? ConnectedAt
+        {
+            get { long t = Interlocked.Read(ref connectedTicks); return t == 0 ? (DateTime?)null : new DateTime(t, DateTimeKind.Utc); }
+        }
         private volatile VpnState state = VpnState.Idle;
         private volatile bool stop;
         private Thread worker;
@@ -34,6 +46,7 @@ namespace VpnStar
         {
             if (worker != null && worker.IsAlive) return;
             stop = false;
+            Notice = 0;
             SetState(VpnState.Connecting);
             AppSettings s = settings.Clone();
             worker = new Thread(delegate () { RunLoop(proto, user, pass, s); });
@@ -70,6 +83,68 @@ namespace VpnStar
             return v4[Rnd.Next(v4.Length)];
         }
 
+        private void MarkConnected(string host, AppSettings s, Proto active)
+        {
+            try
+            {
+                Interlocked.Exchange(ref connectedTicks, DateTime.UtcNow.Ticks);
+                Log.D("Protocol in use: " + active.Label());
+                string iso = (string.IsNullOrWhiteSpace(s.Server) && s.Country != Countries.Smart) ? Countries.IsoOf(s.Country) : "";
+                FlagIso = iso;
+                Action h = StateChanged;
+                if (h != null) h();
+                if (iso.Length == 0) LookupCountry();     // smart server: ask where the exit IP is
+            }
+            catch (Exception) { }
+        }
+
+        private void ClearConnected()
+        {
+            Interlocked.Exchange(ref connectedTicks, 0);
+            FlagIso = "";
+        }
+
+        private static string FetchCode(string url, string key)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Timeout = 6000;
+                req.ReadWriteTimeout = 6000;
+                req.UserAgent = "VPNSTAR";
+                using (WebResponse resp = req.GetResponse())
+                using (System.IO.StreamReader r = new System.IO.StreamReader(resp.GetResponseStream()))
+                {
+                    Match m = Regex.Match(r.ReadToEnd(), "\"" + key + "\"\\s*:\\s*\"([A-Za-z]{2})\"");
+                    return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Best effort: which country is the server in? The request goes through the tunnel.</summary>
+        private void LookupCountry()
+        {
+            Thread t = new Thread(delegate ()
+            {
+                int waited = 0;
+                while (state != VpnState.Connected && waited < 12000 && !stop) { Thread.Sleep(300); waited += 300; }
+                if (state != VpnState.Connected) return;
+                try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | (SecurityProtocolType)192; } catch (Exception) { }
+                string code = FetchCode("https://ipwho.is/?fields=country_code", "country_code")
+                           ?? FetchCode("https://api.country.is/", "country")
+                           ?? FetchCode("http://ip-api.com/json/?fields=countryCode", "countryCode");
+                if (code != null && state == VpnState.Connected)
+                {
+                    FlagIso = code;
+                    Action h = StateChanged;
+                    if (h != null) h();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         private void RunLoop(Proto proto, string user, string pass, AppSettings s)
         {
             Log.Clear();
@@ -83,22 +158,28 @@ namespace VpnStar
             DateTime authSince = DateTime.MinValue;
             int backoff = 2000;
             int quickDrops = 0;
+            Proto smartProto = Proto.L2TP;                 // Smart protocol: L2TP first, SSTP after repeated failures
+            int smartFails = 0;
+            DateTime smartPhaseAt = DateTime.UtcNow;
 
             while (failed.Length == 0 && !stop)
             {
                 bool connected = false, authFailed = false;
                 DateTime upAt = DateTime.UtcNow;
 
-                for (int i = 0; i < hosts.Length && !stop; i++)
+                Proto active = proto == Proto.Smart ? smartProto : proto;
+                // SSTP uses only the main domain; L2TP keeps using both (main, then backup) exactly as before
+                string[] tryHosts = active == Proto.SSTP ? new string[] { hosts[0] } : hosts;
+                for (int i = 0; i < tryHosts.Length && !stop; i++)
                 {
-                    string host = hosts[i];
+                    string host = tryHosts[i];
                     Log.D("Connecting to " + host);
                     try
                     {
                         IPAddress ip = Resolve(host);
                         Log.D("Server " + host + " -> " + ip);
                         if (s.KillSwitch) KillSwitch.Apply(new IPAddress[] { ip });
-                        if (proto == Proto.SSTP)
+                        if (active == Proto.SSTP)
                         {
                             // Windows validates the server certificate against the NAME, so it must dial the name.
                             // With the kill switch on, pin the name to the IP address that the firewall rules allow.
@@ -118,8 +199,10 @@ namespace VpnStar
                             upAt = DateTime.UtcNow;
                             Vpn.ApplyNetwork(s.Mtu, s.Dns1, s.Dns2);
                             Log.D("Connected");
+                            MarkConnected(host, s, active);
                             SetState(VpnState.Connected);
                             while (!stop && Vpn.IsUp()) Thread.Sleep(1000);
+                            ClearConnected();
                             Log.D(stop ? "Disconnected" : "Connection ended");
                         }
                         else if (code == 691)
@@ -129,7 +212,7 @@ namespace VpnStar
                         }
                         else
                         {
-                            string hint = proto == Proto.SSTP
+                            string hint = active == Proto.SSTP
                                 ? " - SSTP: check that the server certificate is valid, trusted by Windows and issued for this name, and that TCP 443 is open"
                                 : "";
                             Log.D("Error: " + Vpn.Explain(code, output) + hint);
@@ -141,7 +224,24 @@ namespace VpnStar
                         Log.D("Error: " + e.Message);
                     }
                     if (connected || authFailed) break;      // the backup server is only for "cannot connect"
-                    if (!stop && i < hosts.Length - 1) Log.D("Trying backup server");
+                    if (!stop && i < tryHosts.Length - 1) Log.D("Trying backup server");
+                }
+
+                if (proto == Proto.Smart && !stop)
+                {
+                    DateTime nowSmart = DateTime.UtcNow;
+                    if (connected) { smartFails = 0; smartPhaseAt = nowSmart; }
+                    else if (!authFailed)
+                    {
+                        smartFails++;
+                        if (smartFails >= SmartRounds || (nowSmart - smartPhaseAt).TotalMilliseconds >= SmartMaxMs)
+                        {
+                            smartProto = smartProto == Proto.L2TP ? Proto.SSTP : Proto.L2TP;
+                            smartFails = 0;
+                            smartPhaseAt = nowSmart;
+                            Log.D("Smart protocol: switching to " + smartProto.Label());
+                        }
+                    }
                 }
 
                 if (stop) break;
@@ -168,6 +268,7 @@ namespace VpnStar
                     if (elapsed >= AuthRetryWindowMs)
                     {
                         failed = "Authentication failed repeatedly for 2 minutes - stopped. Check username/password.";
+                        Notice = 1;        // tells the user that the account has expired
                         break;
                     }
                     Log.D("Authentication failed - the old session may still be on the server; retrying (" +
@@ -187,6 +288,7 @@ namespace VpnStar
             Vpn.Hangup();
             KillSwitch.Remove();       // never leave the user without Internet once we have stopped
             HostsPin.Unpin();
+            ClearConnected();
             if (failed.Length > 0) { Log.D("Stopped: " + failed); SetState(VpnState.Error); }
             else SetState(VpnState.Idle);
         }

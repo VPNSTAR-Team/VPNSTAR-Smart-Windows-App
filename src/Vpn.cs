@@ -332,6 +332,11 @@ namespace VpnStar
                 case 721: text = "the remote computer did not respond"; break;
                 case 619: text = "the port was disconnected"; break;
                 case 651: text = "the modem or VPN device reported an error"; break;
+                case -2146762487: text = "the server's SSL certificate is not trusted by Windows (self-signed, or issued by an unknown authority)"; break;
+                case -2146762486: text = "Windows could not build a trusted certificate chain (the server must also send the intermediate certificate)"; break;
+                case -2146762481: text = "the server's SSL certificate was issued for a different name"; break;
+                case -2146762495: text = "the server's SSL certificate has expired"; break;
+                case -2146885613: case -2146885614: text = "Windows could not check whether the server's certificate was revoked"; break;
                 default: text = "Windows RAS error " + code; break;
             }
             string o = (output ?? "").Trim().Replace("\r", " ").Replace("\n", " ");

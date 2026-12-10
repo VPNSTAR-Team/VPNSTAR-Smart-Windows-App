@@ -19,7 +19,7 @@ namespace VpnStar
         public bool AutoReconnect = true;
         public bool KillSwitch = false;
         public bool Remember = true;
-        public Proto DefaultProto = Proto.L2TP;
+        public Proto DefaultProto = Proto.Smart;
         public string Lang = "fa";
 
         public AppSettings Clone() { return (AppSettings)MemberwiseClone(); }
@@ -78,7 +78,7 @@ namespace VpnStar
             s.Remember = Get(m, "remember", "1") == "1";
             s.Lang = Get(m, "lang", "fa") == "en" ? "en" : "fa";
             Proto p;
-            if (Enum.TryParse<Proto>(Get(m, "proto", "L2TP"), out p)) s.DefaultProto = p;
+            if (Enum.TryParse<Proto>(Get(m, "proto2", "Smart"), out p)) s.DefaultProto = p;
             return s;
         }
 
@@ -91,7 +91,7 @@ namespace VpnStar
                     "server=" + s.Server, "country=" + s.Country, "domain1=" + s.Domain1, "domain2=" + s.Domain2,
                     "mtu=" + s.Mtu, "dns1=" + s.Dns1, "dns2=" + s.Dns2, "psk=" + s.Psk,
                     "auto=" + (s.AutoReconnect ? "1" : "0"), "kill=" + (s.KillSwitch ? "1" : "0"),
-                    "remember=" + (s.Remember ? "1" : "0"), "lang=" + s.Lang, "proto=" + s.DefaultProto.ToString()
+                    "remember=" + (s.Remember ? "1" : "0"), "lang=" + s.Lang, "proto2=" + s.DefaultProto.ToString()
                 };
                 File.WriteAllLines(Path.Combine(Dir, "settings.ini"), lines, Encoding.UTF8);
             }

@@ -27,6 +27,10 @@ namespace VpnStar
         private TextBlock connectText, pillText, errText;
         private System.Windows.Shapes.Ellipse dot;
         private TextBlock logText;
+        private System.Windows.Controls.Image flagImg;
+        private TextBlock timerText;
+        private Border noticeBox;
+        private System.Windows.Threading.DispatcherTimer timer;
         private ScrollViewer logScroll;
 
         private bool serversOpen, linksOpen;     // the two collapsible sections of the home screen
@@ -60,6 +64,11 @@ namespace VpnStar
 
             C.StateChanged += delegate { Dispatcher.BeginInvoke(new Action(OnVpnState)); };
             Log.Changed += delegate { Dispatcher.BeginInvoke(new Action(OnLogChanged)); };
+
+            timer = new System.Windows.Threading.DispatcherTimer();
+            timer.Interval = TimeSpan.FromSeconds(1);
+            timer.Tick += delegate { UpdateTimer(); };
+            timer.Start();
 
             BuildTray();
             Closing += OnWindowClosing;
@@ -176,10 +185,37 @@ namespace VpnStar
             }
             if (errText != null)
             {
-                errText.Text = st == VpnState.Error ? Log.Last() : "";
-                errText.Visibility = st == VpnState.Error ? Visibility.Visible : Visibility.Collapsed;
+                bool showErr = st == VpnState.Error && C.Notice != 1;
+                errText.Text = showErr ? Log.Last() : "";
+                errText.Visibility = showErr ? Visibility.Visible : Visibility.Collapsed;
             }
+            if (flagImg != null)
+            {
+                ImageSource fi = st == VpnState.Connected ? Assets.Flag(C.FlagIso) : null;
+                flagImg.Source = fi;
+                flagImg.Visibility = fi != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (noticeBox != null) noticeBox.Visibility = C.Notice == 1 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateTimer();
             try { tray.Text = "VPN STAR - " + label; } catch (Exception) { }
+        }
+
+        private void UpdateTimer()
+        {
+            if (timerText == null) return;
+            DateTime? at = C.ConnectedAt;
+            if (C.State == VpnState.Connected && at.HasValue)
+            {
+                TimeSpan t = DateTime.UtcNow - at.Value;
+                if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+                timerText.Text = string.Format("{0:00}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds);
+                timerText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                timerText.Text = "";
+                timerText.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void OnConnect()
@@ -204,6 +240,7 @@ namespace VpnStar
         {
             FlowDirection = Str.Lang == "fa" ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             connectBtn = null; pill = null; errText = null; logText = null; logScroll = null; serversSummary = null;
+            flagImg = null; timerText = null; noticeBox = null;
             if (screen == Screen.Home)
             {
                 SizeToContent = SizeToContent.Height;     // the window fits the content, no scrolling needed
@@ -233,7 +270,7 @@ namespace VpnStar
 
         private string SummaryText()
         {
-            return Countries.NameOf(country) + "  \u2022  " + proto.Label();
+            return Countries.NameOf(country) + "  \u2022  " + proto.DisplayName();
         }
 
         /// <summary>A card with a header (title, optional summary, arrow) that opens and closes its content.</summary>
@@ -341,6 +378,14 @@ namespace VpnStar
             pillText = Ui.T("", 13, true, Ui.Red);
             pillRow.Children.Add(dot);
             pillRow.Children.Add(pillText);
+            flagImg = new System.Windows.Controls.Image();
+            flagImg.Width = 22;
+            flagImg.Height = 15;
+            flagImg.Stretch = Stretch.Uniform;
+            flagImg.Margin = new Thickness(8, 0, 0, 0);
+            flagImg.VerticalAlignment = VerticalAlignment.Center;
+            flagImg.Visibility = Visibility.Collapsed;
+            pillRow.Children.Add(flagImg);
             pill.Child = pillRow;
             Add(sp, pill, 10);
 
@@ -351,11 +396,31 @@ namespace VpnStar
             btnContent.VerticalAlignment = VerticalAlignment.Center;
             System.Windows.Shapes.Path pw = Ui.Icon(Icons.Power, Ui.White, 24);
             pw.Margin = new Thickness(0, 0, 10, 0);
-            connectText = Ui.T("", 17, true, Ui.White);
+            connectText = Ui.T("", 16, true, Ui.White);
+            connectText.HorizontalAlignment = HorizontalAlignment.Center;
+            timerText = Ui.T("", 12, false, Ui.White);
+            timerText.HorizontalAlignment = HorizontalAlignment.Center;
+            timerText.Visibility = Visibility.Collapsed;
+            StackPanel textCol = new StackPanel();
+            textCol.VerticalAlignment = VerticalAlignment.Center;
+            textCol.Children.Add(connectText);
+            textCol.Children.Add(timerText);
             btnContent.Children.Add(pw);
-            btnContent.Children.Add(connectText);
-            connectBtn = Ui.Btn(btnContent, Ui.Red, 25, 50, OnConnect);
+            btnContent.Children.Add(textCol);
+            connectBtn = Ui.Btn(btnContent, Ui.Red, 26, 54, OnConnect);
             Add(sp, connectBtn, 8);
+
+            // shown when the login keeps failing: the account has expired
+            noticeBox = new Border();
+            noticeBox.CornerRadius = new CornerRadius(14);
+            noticeBox.Background = Ui.SelectedRow;
+            noticeBox.BorderBrush = Ui.Red;
+            noticeBox.BorderThickness = new Thickness(1);
+            noticeBox.Padding = new Thickness(12, 10, 12, 10);
+            noticeBox.Visibility = Visibility.Collapsed;
+            TextBlock noticeText = Ui.T(Str.Get("account_expired"), 13, true, Ui.ErrorB);
+            noticeBox.Child = noticeText;
+            Add(sp, noticeBox, 8);
 
             errText = Ui.T("", 12, false, Ui.ErrorB);
             errText.Visibility = Visibility.Collapsed;
@@ -374,12 +439,13 @@ namespace VpnStar
             TextBlock protoLabel = Ui.T(Str.Get("protocol"), 11, false, Ui.Muted);
             protoLabel.Margin = new Thickness(4, 0, 4, 4);
             servers.Children.Add(protoLabel);
-            foreach (Proto p in new Proto[] { Proto.L2TP, Proto.SSTP, Proto.PPTP })
+            foreach (Proto p in new Proto[] { Proto.Smart, Proto.L2TP, Proto.SSTP, Proto.PPTP })
             {
                 Proto pp = p;
-                string title = pp.Label() + (pp == Proto.L2TP ? "  \u2605 " + Str.Get("recommended") : "");
+                string title = pp.DisplayName() + (pp == Proto.Smart ? "  \u2605 " + Str.Get("recommended") : "");
                 string sub = null;
                 Brush subBrush = Ui.Muted;
+                if (pp == Proto.Smart) sub = Str.Get("smart_hint");
                 if (!pp.Ready()) sub = Str.Get("coming_soon");
                 if (pp.Emergency()) { sub = Str.Get("emergency"); subBrush = Ui.ErrorB; }
                 servers.Children.Add(Ui.RadioRow(title, sub, subBrush, proto == pp, delegate { proto = pp; Render(); }));
@@ -612,10 +678,10 @@ namespace VpnStar
             TextBlock dp = Ui.T(Str.Get("default_protocol"), 12, false, Ui.Muted);
             dp.Margin = new Thickness(4, 0, 4, 6);
             c4.Children.Add(dp);
-            foreach (Proto p in new Proto[] { Proto.L2TP, Proto.SSTP, Proto.PPTP })
+            foreach (Proto p in new Proto[] { Proto.Smart, Proto.L2TP, Proto.SSTP, Proto.PPTP })
             {
                 Proto pp = p;
-                c4.Children.Add(Ui.RadioRow(pp.Label(), pp.Ready() ? null : Str.Get("coming_soon"), Ui.Muted, S.DefaultProto == pp, delegate
+                c4.Children.Add(Ui.RadioRow(pp.DisplayName(), pp == Proto.Smart ? Str.Get("smart_hint") : (pp.Ready() ? null : Str.Get("coming_soon")), Ui.Muted, S.DefaultProto == pp, delegate
                 {
                     S.DefaultProto = pp;
                     proto = pp;
