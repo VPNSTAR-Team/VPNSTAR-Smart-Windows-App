@@ -188,6 +188,59 @@ namespace VpnStar
             File.WriteAllText(path, existing.TrimEnd() + "\r\n\r\n" + string.Join("\r\n", section), Encoding.Default);
         }
 
+        /// <summary>Creates (or replaces) the "VPNSTAR" PPTP connection (TCP 1723 + GRE). Windows 7 .. 11.</summary>
+        public static void CreateProfilePptp(string serverAddress)
+        {
+            Hangup();
+            if (HasCmdlet())
+            {
+                string name = PsQuote(ProfileName);
+                string settings = " -ServerAddress " + PsQuote(serverAddress) +
+                                  " -TunnelType Pptp -AuthenticationMethod MSChapv2 -EncryptionLevel Optional -Force";
+                string cmd = "$ErrorActionPreference='SilentlyContinue'; Remove-VpnConnection -Name " + name + " -Force; " +
+                             "$ErrorActionPreference='Stop'; Add-VpnConnection -Name " + name + settings;
+                string o;
+                int rc = PowerShell(cmd, out o);
+                if (rc != 0 && o.IndexOf("already", StringComparison.OrdinalIgnoreCase) >= 0)
+                    rc = PowerShell("Set-VpnConnection -Name " + name + settings, out o);
+                if (rc != 0) throw new IOException("Could not create the VPN connection: " + FirstLine(o));
+            }
+            else
+            {
+                WritePhonebookPptp(serverAddress);
+            }
+        }
+
+        // Windows 7 / 8 without the PowerShell VPN cmdlets: PPTP phonebook entry (VpnStrategy 1 = PPTP only).
+        private static void WritePhonebookPptp(string server)
+        {
+            string path = PhonebookPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string existing = File.Exists(path) ? File.ReadAllText(path, Encoding.Default) : "";
+            existing = new Regex(@"^\[" + ProfileName + @"\][\s\S]*?(?=^\[|\z)", RegexOptions.Multiline).Replace(existing, "");
+            string[] section = new string[]
+            {
+                "[" + ProfileName + "]",
+                "Encoding=1", "PBVersion=3", "Type=2", "AutoLogon=0", "UseRasCredentials=1",
+                "VpnStrategy=1", "ExcludedProtocols=8", "LcpExtensions=1", "DataEncryption=8", "SwCompress=0",
+                "NegotiateMultilinkAlways=0", "SkipNwcWarning=0", "SkipDownLevelDialog=0", "SkipDoubleDialDialog=0",
+                "DialMode=1", "OverridePref=15", "RedialAttempts=0", "RedialSeconds=60", "IdleDisconnectSeconds=0",
+                "RedialOnLinkFailure=0", "CallbackMode=0", "AuthenticateServer=0", "ShareMsFilePrint=0",
+                "BindMsNetClient=0", "SharedPhoneNumbers=0", "GlobalDeviceSettings=0",
+                "MEDIA=rastapi", "DEVICE=vpn", "Device=WAN Miniport (PPTP)",
+                "PhoneNumber=" + server, "AreaCode=", "CountryCode=0", "CountryID=0", "UseDialingRules=0",
+                "Comment=", "FriendlyName=", "LastSelectedPhone=0", "PromoteAlternates=0", "TryNextAlternateOnFail=1",
+                "IpPrioritizeRemote=1", "IpInterfaceMetric=0", "IpHeaderCompression=0",
+                "IpAddress=0.0.0.0", "IpDnsAddress=0.0.0.0", "IpDns2Address=0.0.0.0", "IpWinsAddress=0.0.0.0", "IpWins2Address=0.0.0.0",
+                "IpAssign=1", "IpNameAssign=1", "IpDnsFlags=0", "IpNBTFlags=1", "TcpWindowSize=0", "UseFlags=2", "IpSecFlags=0",
+                "IpDnsSuffix=", "Ipv6Assign=1", "Ipv6PrioritizeRemote=1", "Ipv6InterfaceMetric=0", "Ipv6NameAssign=1",
+                "DisableClassBasedDefaultRoute=0", "NetworkOutageTime=0",
+                "NETCOMPONENTS=", "ms_msclient=1", "ms_server=1",
+                "",
+            };
+            File.WriteAllText(path, existing.TrimEnd() + "\r\n\r\n" + string.Join("\r\n", section), Encoding.Default);
+        }
+
         public static void RemoveProfile()
         {
             try

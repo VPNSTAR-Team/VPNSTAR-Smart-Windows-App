@@ -25,7 +25,7 @@ namespace VpnStar
         }
         /// <summary>Name shown in the UI (the Smart protocol is translated).</summary>
         public static string DisplayName(this Proto p) { return p == Proto.Smart ? Str.Get("smart_protocol") : p.Label(); }
-        public static bool Ready(this Proto p) { return p == Proto.Smart || p == Proto.L2TP || p == Proto.SSTP; }
+        public static bool Ready(this Proto p) { return true; }
         public static bool Emergency(this Proto p) { return p == Proto.PPTP; }
     }
 

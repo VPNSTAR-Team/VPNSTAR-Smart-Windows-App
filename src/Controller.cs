@@ -186,6 +186,10 @@ namespace VpnStar
                             if (s.KillSwitch) HostsPin.Pin(host, ip);
                             Vpn.CreateProfileSstp(host);
                         }
+                        else if (active == Proto.PPTP)
+                        {
+                            Vpn.CreateProfilePptp(ip.ToString());
+                        }
                         else
                         {
                             Vpn.CreateProfile(ip.ToString(), s.Psk);
@@ -214,7 +218,9 @@ namespace VpnStar
                         {
                             string hint = active == Proto.SSTP
                                 ? " - SSTP: check that the server certificate is valid, trusted by Windows and issued for this name, and that TCP 443 is open"
-                                : "";
+                                : (active == Proto.PPTP
+                                    ? " - PPTP: TCP 1723 and the GRE protocol (47) must be open on the server and not blocked by your router or ISP"
+                                    : "");
                             Log.D("Error: " + Vpn.Explain(code, output) + hint);
                             Vpn.Hangup();
                         }
