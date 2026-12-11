@@ -114,11 +114,13 @@ namespace VpnStar
             catch (Exception) { return ""; }
         }
 
-        public static void LoadLogin(out string user, out string pass)
+        /// <summary>Returns false when no login has been saved yet.</summary>
+        public static bool LoadLogin(out string user, out string pass)
         {
             Dictionary<string, string> m = ReadIni(Path.Combine(Dir, "login.dat"));
             user = Unprotect(Get(m, "u", ""));
             pass = Unprotect(Get(m, "p", ""));
+            return m.ContainsKey("u") && m.ContainsKey("p");
         }
 
         public static void SaveLogin(bool remember, string user, string pass)

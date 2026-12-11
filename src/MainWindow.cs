@@ -43,9 +43,10 @@ namespace VpnStar
         {
             S = Store.Load();
             Str.Lang = S.Lang;
-            Store.LoadLogin(out user, out pass);
+            bool foundLogin = Store.LoadLogin(out user, out pass);
             saveLogin = S.Remember;
-            if (!saveLogin) { user = ""; pass = ""; }
+            // until the user has saved a login of their own, both fields start with this real value (not a hint)
+            if (!saveLogin || !foundLogin) { user = "vpnstar"; pass = "vpnstar"; }
             proto = S.DefaultProto;
             country = S.Country;
 
