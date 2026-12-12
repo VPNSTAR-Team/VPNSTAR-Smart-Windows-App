@@ -16,6 +16,7 @@ namespace VpnStar
         public string Dns1 = "";
         public string Dns2 = "";
         public string Psk = "vpnstar";
+        public int SstpPort = 443;
         public bool AutoReconnect = true;
         public bool KillSwitch = false;
         public bool Remember = true;
@@ -73,6 +74,8 @@ namespace VpnStar
             s.Dns1 = Get(m, "dns1", s.Dns1);
             s.Dns2 = Get(m, "dns2", s.Dns2);
             s.Psk = Get(m, "psk", s.Psk);
+            int sstpPort;
+            if (int.TryParse(Get(m, "sstpport", ""), out sstpPort)) s.SstpPort = Math.Max(1, Math.Min(65535, sstpPort));
             s.AutoReconnect = Get(m, "auto", "1") == "1";
             s.KillSwitch = Get(m, "kill", "0") == "1";
             s.Remember = Get(m, "remember", "1") == "1";
@@ -89,7 +92,7 @@ namespace VpnStar
                 string[] lines = new string[]
                 {
                     "server=" + s.Server, "country=" + s.Country, "domain1=" + s.Domain1, "domain2=" + s.Domain2,
-                    "mtu=" + s.Mtu, "dns1=" + s.Dns1, "dns2=" + s.Dns2, "psk=" + s.Psk,
+                    "mtu=" + s.Mtu, "dns1=" + s.Dns1, "dns2=" + s.Dns2, "psk=" + s.Psk, "sstpport=" + s.SstpPort,
                     "auto=" + (s.AutoReconnect ? "1" : "0"), "kill=" + (s.KillSwitch ? "1" : "0"),
                     "remember=" + (s.Remember ? "1" : "0"), "lang=" + s.Lang, "proto2=" + s.DefaultProto.ToString()
                 };

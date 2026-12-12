@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -16,6 +18,12 @@ namespace VpnStar
         private const int AuthRetryDelayMs = 5000;
 
         public event Action StateChanged;
+
+        // Smart protocol: servers of the DNS pool with a weak upload are skipped
+        private const double MinUploadKBps = 60.0;       // below this upload speed (KB/s) a server is rejected
+        private const int MaxSpeedRejects = 4;           // after this many rejected servers the current one is accepted
+        private readonly HashSet<string> badIps = new HashSet<string>();
+        private int speedRejects;
 
         // shown by the UI
         private const int SmartRounds = 2;            // failed rounds before the Smart protocol switches
@@ -145,9 +153,81 @@ namespace VpnStar
             t.Start();
         }
 
+        /// <summary>Smart protocol: picks an IP of the DNS pool that has not been rejected yet.</summary>
+        private IPAddress PickIp(string host)
+        {
+            IPAddress ip;
+            if (IPAddress.TryParse(host, out ip) && ip.AddressFamily == AddressFamily.InterNetwork) return ip;
+            IPAddress fallback = null;
+            for (int attempt = 0; attempt < 8 && !stop; attempt++)
+            {
+                IPAddress[] v4 = new IPAddress[0];
+                try { v4 = Dns.GetHostAddresses(host).Where(delegate (IPAddress a) { return a.AddressFamily == AddressFamily.InterNetwork; }).ToArray(); }
+                catch (Exception) { }
+                List<IPAddress> fresh = v4.Where(delegate (IPAddress a) { return !badIps.Contains(a.ToString()); }).ToList();
+                if (fresh.Count > 0) return fresh[Rnd.Next(fresh.Count)];
+                if (v4.Length > 0) fallback = v4[Rnd.Next(v4.Length)];
+                Thread.Sleep(300);
+            }
+            if (fallback != null) return fallback;
+            throw new Exception("Cannot resolve " + host);
+        }
+
+        /// <summary>Upload speed through the tunnel in KB/s; -1 when the test could not run (then the server is not judged).</summary>
+        private static double UploadKBps()
+        {
+            const string url = "https://speed.cloudflare.com/__up";
+            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | (SecurityProtocolType)192; } catch (Exception) { }
+            try
+            {
+                // warm-up: opens the TLS connection so that only the upload itself is timed
+                HttpWebRequest w = (HttpWebRequest)WebRequest.Create(url);
+                w.Method = "POST";
+                w.Proxy = null;
+                w.Timeout = 6000;
+                w.ContentLength = 1;
+                w.UserAgent = "VPNSTAR";
+                using (System.IO.Stream ws = w.GetRequestStream()) { ws.WriteByte(0); }
+                using (WebResponse wr = w.GetResponse()) { }
+            }
+            catch (Exception) { return -1; }
+            try
+            {
+                const int size = 262144;
+                HttpWebRequest r = (HttpWebRequest)WebRequest.Create(url);
+                r.Method = "POST";
+                r.Proxy = null;
+                r.Timeout = 6000;
+                r.ReadWriteTimeout = 5000;
+                r.ContentLength = size;
+                r.AllowWriteStreamBuffering = false;
+                r.UserAgent = "VPNSTAR";
+                Stopwatch sw = Stopwatch.StartNew();
+                using (System.IO.Stream rs = r.GetRequestStream())
+                {
+                    byte[] buf = new byte[16384];
+                    int sent = 0;
+                    while (sent < size)
+                    {
+                        int n = Math.Min(buf.Length, size - sent);
+                        rs.Write(buf, 0, n);
+                        sent += n;
+                        if (sw.ElapsedMilliseconds > 5000) return 0;
+                    }
+                }
+                using (WebResponse rr = r.GetResponse()) { }
+                sw.Stop();
+                return size / 1024.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds);
+            }
+            catch (WebException ex) { return ex.Status == WebExceptionStatus.ProtocolError ? -1 : 0; }
+            catch (Exception) { return 0; }
+        }
+
         private void RunLoop(Proto proto, string user, string pass, AppSettings s)
         {
             Log.Clear();
+            badIps.Clear();
+            speedRejects = 0;
             string[] hosts = Countries.Hosts(s);
             Log.D("Start: " + proto.Label() + ", servers: " + string.Join(" / ", hosts));
 
@@ -164,7 +244,7 @@ namespace VpnStar
 
             while (failed.Length == 0 && !stop)
             {
-                bool connected = false, authFailed = false;
+                bool connected = false, authFailed = false, roundRejected = false;
                 DateTime upAt = DateTime.UtcNow;
 
                 Proto active = proto == Proto.Smart ? smartProto : proto;
@@ -176,15 +256,15 @@ namespace VpnStar
                     Log.D("Connecting to " + host);
                     try
                     {
-                        IPAddress ip = Resolve(host);
+                        IPAddress ip = proto == Proto.Smart ? PickIp(host) : Resolve(host);
                         Log.D("Server " + host + " -> " + ip);
                         if (s.KillSwitch) KillSwitch.Apply(new IPAddress[] { ip });
                         if (active == Proto.SSTP)
                         {
                             // Windows validates the server certificate against the NAME, so it must dial the name.
                             // With the kill switch on, pin the name to the IP address that the firewall rules allow.
-                            if (s.KillSwitch) HostsPin.Pin(host, ip);
-                            Vpn.CreateProfileSstp(host);
+                            if (s.KillSwitch || proto == Proto.Smart) HostsPin.Pin(host, ip);
+                            Vpn.CreateProfileSstp(host, s.SstpPort);
                         }
                         else if (active == Proto.PPTP)
                         {
@@ -197,7 +277,26 @@ namespace VpnStar
                         string output;
                         int code = Vpn.Dial(user, pass, out output);
                         if (stop) break;
-                        if (code == 0)
+                        if (code == 0 && proto == Proto.Smart && speedRejects < MaxSpeedRejects)
+                        {
+                            // Smart protocol: a server with a weak upload is dropped and another one of the pool is tried
+                            Log.D("Checking upload speed through " + ip + " ...");
+                            double kbps = UploadKBps();
+                            if (stop) break;
+                            if (kbps >= 0 && kbps < MinUploadKBps)
+                            {
+                                badIps.Add(ip.ToString());
+                                speedRejects++;
+                                roundRejected = true;
+                                Log.D("Upload speed to " + ip + " is too low (" + (int)kbps + " KB/s) - trying another server");
+                                Vpn.Hangup();
+                            }
+                            else
+                            {
+                                Log.D(kbps >= 0 ? "Upload speed ok (" + (int)kbps + " KB/s)" : "Upload speed check skipped (test server not reachable)");
+                            }
+                        }
+                        if (code == 0 && !roundRejected)
                         {
                             connected = true;
                             upAt = DateTime.UtcNow;
@@ -208,6 +307,10 @@ namespace VpnStar
                             while (!stop && Vpn.IsUp()) Thread.Sleep(1000);
                             ClearConnected();
                             Log.D(stop ? "Disconnected" : "Connection ended");
+                        }
+                        else if (roundRejected)
+                        {
+                            // already handled above
                         }
                         else if (code == 691)
                         {
@@ -229,7 +332,7 @@ namespace VpnStar
                     {
                         Log.D("Error: " + e.Message);
                     }
-                    if (connected || authFailed) break;      // the backup server is only for "cannot connect"
+                    if (connected || authFailed || roundRejected) break;      // the backup server is only for "cannot connect"
                     if (!stop && i < tryHosts.Length - 1) Log.D("Trying backup server");
                 }
 
@@ -237,7 +340,7 @@ namespace VpnStar
                 {
                     DateTime nowSmart = DateTime.UtcNow;
                     if (connected) { smartFails = 0; smartPhaseAt = nowSmart; }
-                    else if (!authFailed)
+                    else if (!authFailed && !roundRejected)
                     {
                         smartFails++;
                         if (smartFails >= SmartRounds || (nowSmart - smartPhaseAt).TotalMilliseconds >= SmartMaxMs)
@@ -251,6 +354,7 @@ namespace VpnStar
                 }
 
                 if (stop) break;
+                if (roundRejected) continue;         // weak upload: try another server of the pool right away
                 if (!s.AutoReconnect) { if (!connected) failed = "Connection failed"; break; }
 
                 if (connected)

@@ -136,13 +136,15 @@ namespace VpnStar
         }
 
         /// <summary>Creates (or replaces) the "VPNSTAR" SSTP connection. The server NAME must be used (certificate check).</summary>
-        public static void CreateProfileSstp(string host)
+        public static void CreateProfileSstp(string host, int port)
         {
             Hangup();
+            // a custom port is given to Windows as "name:port"; the certificate is still checked against the name
+            string target = port == 443 ? host : host + ":" + port;
             if (HasCmdlet())
             {
                 string name = PsQuote(ProfileName);
-                string settings = " -ServerAddress " + PsQuote(host) +
+                string settings = " -ServerAddress " + PsQuote(target) +
                                   " -TunnelType Sstp -AuthenticationMethod MSChapv2 -EncryptionLevel Optional -Force";
                 string cmd = "$ErrorActionPreference='SilentlyContinue'; Remove-VpnConnection -Name " + name + " -Force; " +
                              "$ErrorActionPreference='Stop'; Add-VpnConnection -Name " + name + settings;
@@ -154,7 +156,7 @@ namespace VpnStar
             }
             else
             {
-                WritePhonebookSstp(host);
+                WritePhonebookSstp(target);
             }
         }
 

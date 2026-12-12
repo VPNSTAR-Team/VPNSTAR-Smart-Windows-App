@@ -655,6 +655,11 @@ namespace VpnStar
             c1.Children.Add(Field("domain1", S.Domain1, delegate (string v) { S.Domain1 = v.Trim(); }));
             c1.Children.Add(Field("domain2", S.Domain2, delegate (string v) { S.Domain2 = v.Trim(); }));
             c1.Children.Add(Field("psk", S.Psk, delegate (string v) { S.Psk = v; }));
+            c1.Children.Add(Field("sstp_port", S.SstpPort.ToString(), delegate (string v)
+            {
+                int n;
+                if (int.TryParse(v, out n)) S.SstpPort = Math.Max(1, Math.Min(65535, n));
+            }));
             Add(sp, Ui.Card(c1), 14);
 
             StackPanel c2 = new StackPanel();
