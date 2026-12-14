@@ -59,6 +59,56 @@ namespace VpnStar
             return p;
         }
 
+        /// <summary>Small colored badge with a short text (FREE, AI).</summary>
+        public static Border Badge(string text, Brush bg)
+        {
+            Border b = new Border();
+            b.Background = bg;
+            b.CornerRadius = new CornerRadius(5);
+            b.Padding = new Thickness(5, 1, 5, 1);
+            b.HorizontalAlignment = HorizontalAlignment.Center;
+            b.VerticalAlignment = VerticalAlignment.Center;
+            b.Child = T(text, 9, true, White);
+            return b;
+        }
+
+        /// <summary>Icon of a server entry: flag of the country, a star for the Smart server, YouTube logo, FREE / AI badge.</summary>
+        public static FrameworkElement ServerIcon(string code)
+        {
+            if (code == Countries.Smart) return Icon(Icons.Star, Amber, 20);
+            if (code == "ytb")
+            {
+                Grid g = new Grid();
+                g.Width = 24;
+                g.Height = 17;
+                g.VerticalAlignment = VerticalAlignment.Center;
+                g.HorizontalAlignment = HorizontalAlignment.Center;
+                Border bg = new Border();
+                bg.CornerRadius = new CornerRadius(5);
+                bg.Background = Make(255, 255, 0, 0);
+                g.Children.Add(bg);
+                System.Windows.Shapes.Path tri = Icon(Icons.Play, White, 9);
+                tri.Margin = new Thickness(2, 0, 0, 0);
+                g.Children.Add(tri);
+                return g;
+            }
+            if (code == "free") return Badge("FREE", Green);
+            if (code == "ais") return Badge("AI", Make(255, 0x7C, 0x3A, 0xED));
+            ImageSource flag = Assets.Flag(Countries.IsoOf(code));
+            if (flag != null)
+            {
+                Image img = new Image();
+                img.Source = flag;
+                img.Width = 24;
+                img.Height = 16;
+                img.Stretch = Stretch.Uniform;
+                img.VerticalAlignment = VerticalAlignment.Center;
+                img.HorizontalAlignment = HorizontalAlignment.Center;
+                return img;
+            }
+            return T(Countries.IsoOf(code), 11, true, Muted);
+        }
+
         public static Border Card(UIElement child)
         {
             return Card(child, 16);

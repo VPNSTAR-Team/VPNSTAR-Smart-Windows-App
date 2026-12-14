@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -20,10 +22,11 @@ namespace VpnStar
         public event Action StateChanged;
 
         // Smart protocol: servers of the DNS pool with a weak upload are skipped
-        private const double MinUploadKBps = 60.0;       // below this upload speed (KB/s) a server is rejected
-        private const int MaxSpeedRejects = 4;           // after this many rejected servers the current one is accepted
+        /// <summary>Required upload speed (KB/s); lowered step by step when no server of the pool reaches it.</summary>
+        private static readonly double[] SpeedLevels = { 500.0, 300.0, 100.0, 60.0 };
+        private const int TriesPerLevel = 3;             // servers tried at each level before the requirement is lowered
         private readonly HashSet<string> badIps = new HashSet<string>();
-        private int speedRejects;
+        private int speedLevel, levelRejects;
 
         // shown by the UI
         private const int SmartRounds = 2;            // failed rounds before the Smart protocol switches
@@ -173,61 +176,152 @@ namespace VpnStar
             throw new Exception("Cannot resolve " + host);
         }
 
-        /// <summary>Upload speed through the tunnel in KB/s; -1 when the test could not run (then the server is not judged).</summary>
+        /// <summary>
+        /// Upload speed through the tunnel in KB/s; -1 when the test could not run (then the server is not judged).
+        /// Data is sent for ~2.5 s over a socket with a small send buffer; the rate is measured over the last 1.5 s,
+        /// after TCP slow start, so it reflects the real upload speed of the path.
+        /// </summary>
         private static double UploadKBps()
         {
-            const string url = "https://speed.cloudflare.com/__up";
-            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | (SecurityProtocolType)192; } catch (Exception) { }
+            const string host = "speed.cloudflare.com";
+            TcpClient tcp = null;
+            SslStream ssl = null;
             try
             {
-                // warm-up: opens the TLS connection so that only the upload itself is timed
-                HttpWebRequest w = (HttpWebRequest)WebRequest.Create(url);
-                w.Method = "POST";
-                w.Proxy = null;
-                w.Timeout = 6000;
-                w.ContentLength = 1;
-                w.UserAgent = "VPNSTAR";
-                using (System.IO.Stream ws = w.GetRequestStream()) { ws.WriteByte(0); }
-                using (WebResponse wr = w.GetResponse()) { }
+                IPAddress[] v4 = Dns.GetHostAddresses(host).Where(delegate (IPAddress a) { return a.AddressFamily == AddressFamily.InterNetwork; }).ToArray();
+                if (v4.Length == 0) return -1;
+                tcp = new TcpClient(AddressFamily.InterNetwork);
+                tcp.SendBufferSize = 16384;
+                tcp.NoDelay = true;
+                IAsyncResult ar = tcp.BeginConnect(v4[0], 443, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(6000)) { tcp.Close(); return -1; }
+                tcp.EndConnect(ar);
+                ssl = new SslStream(tcp.GetStream(), false);
+                ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12 | SslProtocols.Tls11 | SslProtocols.Tls, false);
             }
-            catch (Exception) { return -1; }
+            catch (Exception)
+            {
+                try { if (tcp != null) tcp.Close(); } catch (Exception) { }
+                return -1;
+            }
+            TcpClient conn = tcp;
+            Timer watchdog = new Timer(delegate { try { conn.Close(); } catch (Exception) { } }, null, 7000, Timeout.Infinite);
+            long sent = 0;
             try
             {
-                const int size = 262144;
-                HttpWebRequest r = (HttpWebRequest)WebRequest.Create(url);
-                r.Method = "POST";
-                r.Proxy = null;
-                r.Timeout = 6000;
-                r.ReadWriteTimeout = 5000;
-                r.ContentLength = size;
-                r.AllowWriteStreamBuffering = false;
-                r.UserAgent = "VPNSTAR";
+                byte[] head = System.Text.Encoding.ASCII.GetBytes("POST /__up HTTP/1.1\r\nHost: " + host +
+                    "\r\nContent-Type: application/octet-stream\r\nContent-Length: 8000000\r\nConnection: close\r\n\r\n");
+                ssl.Write(head, 0, head.Length);
+                byte[] chunk = new byte[8192];
                 Stopwatch sw = Stopwatch.StartNew();
-                using (System.IO.Stream rs = r.GetRequestStream())
+                long markMs = -1, markBytes = 0, now = 0;
+                while (now < 2500)
                 {
-                    byte[] buf = new byte[16384];
-                    int sent = 0;
-                    while (sent < size)
-                    {
-                        int n = Math.Min(buf.Length, size - sent);
-                        rs.Write(buf, 0, n);
-                        sent += n;
-                        if (sw.ElapsedMilliseconds > 5000) return 0;
-                    }
+                    ssl.Write(chunk, 0, chunk.Length);
+                    sent += chunk.Length;
+                    now = sw.ElapsedMilliseconds;
+                    if (markMs < 0 && now >= 1000) { markMs = now; markBytes = sent; }
                 }
-                using (WebResponse rr = r.GetResponse()) { }
-                sw.Stop();
-                return size / 1024.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                if (markMs < 0) return 0;
+                return ((sent - markBytes) / 1024.0) / Math.Max((now - markMs) / 1000.0, 0.001);
             }
-            catch (WebException ex) { return ex.Status == WebExceptionStatus.ProtocolError ? -1 : 0; }
-            catch (Exception) { return 0; }
+            catch (Exception)
+            {
+                return sent < 24 * 1024 ? -1 : 0;     // refused at once = inconclusive; stalled / reset = weak path
+            }
+            finally
+            {
+                watchdog.Dispose();
+                try { conn.Close(); } catch (Exception) { }
+            }
+        }
+
+        // ------------------------------------------------------------------ connection check
+
+        private static byte[] DnsQuery(byte[] id)
+        {
+            List<byte> q = new List<byte>();
+            q.Add(id[0]); q.Add(id[1]);
+            q.AddRange(new byte[] { 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
+            foreach (string label in new string[] { "cloudflare", "com" })
+            {
+                q.Add((byte)label.Length);
+                q.AddRange(System.Text.Encoding.ASCII.GetBytes(label));
+            }
+            q.AddRange(new byte[] { 0x00, 0x00, 0x01, 0x00, 0x01 });
+            return q.ToArray();
+        }
+
+        /// <summary>One DNS question through the tunnel; true if the server answered.</summary>
+        private static bool DnsProbe(string server)
+        {
+            try
+            {
+                using (UdpClient u = new UdpClient(AddressFamily.InterNetwork))
+                {
+                    u.Client.ReceiveTimeout = 1500;
+                    u.Client.SendTimeout = 1500;
+                    byte[] id = new byte[2];
+                    Rnd.NextBytes(id);
+                    byte[] q = DnsQuery(id);
+                    u.Send(q, q.Length, server, 53);
+                    IPEndPoint ep = null;
+                    byte[] r = u.Receive(ref ep);
+                    return r.Length >= 12 && r[0] == id[0] && r[1] == id[1];
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static string FindProbeServer(AppSettings s)
+        {
+            List<string> candidates = new List<string>();
+            IPAddress tmp;
+            if (IPAddress.TryParse(s.Dns1 ?? "", out tmp)) candidates.Add(tmp.ToString());
+            if (IPAddress.TryParse(s.Dns2 ?? "", out tmp)) candidates.Add(tmp.ToString());
+            candidates.Add("1.1.1.1");
+            candidates.Add("8.8.8.8");
+            candidates.Add("9.9.9.9");
+            foreach (string c in candidates) if (DnsProbe(c)) return c;
+            return null;
+        }
+
+        /// <summary>
+        /// Waits while the connection is up. Besides the Windows link state it checks that traffic really passes
+        /// (a DNS question through the tunnel every third of the detection time), so a silently dead link is noticed.
+        /// </summary>
+        private void MonitorConnection(AppSettings s)
+        {
+            int deadMs = Math.Max(3, Math.Min(120, s.CheckSeconds)) * 1000;
+            int interval = Math.Max(1000, deadMs / 3);
+            string probe = null;
+            // the probe is only used if it works right after connecting (otherwise it could raise false alarms)
+            for (int i = 0; i < 3 && !stop && Vpn.IsUp() && probe == null; i++) probe = FindProbeServer(s);
+            if (probe == null) Log.D("Connection check: only the Windows link state is used (probe not answered)");
+            else Log.D("Connection check: every " + (interval / 1000) + " s, lost after " + (deadMs / 1000) + " s without answer");
+            DateTime lastOk = DateTime.UtcNow;
+            DateTime nextProbe = DateTime.UtcNow.AddMilliseconds(interval);
+            while (!stop && Vpn.IsUp())
+            {
+                Thread.Sleep(1000);
+                if (probe == null || DateTime.UtcNow < nextProbe) continue;
+                nextProbe = DateTime.UtcNow.AddMilliseconds(interval);
+                if (DnsProbe(probe)) lastOk = DateTime.UtcNow;
+                else if ((DateTime.UtcNow - lastOk).TotalMilliseconds > deadMs)
+                {
+                    Log.D("No answer through the connection for " + (deadMs / 1000) + " s - reconnecting");
+                    Vpn.Hangup();
+                    break;
+                }
+            }
         }
 
         private void RunLoop(Proto proto, string user, string pass, AppSettings s)
         {
             Log.Clear();
             badIps.Clear();
-            speedRejects = 0;
+            speedLevel = 0;
+            levelRejects = 0;
             string[] hosts = Countries.Hosts(s);
             Log.D("Start: " + proto.Label() + ", servers: " + string.Join(" / ", hosts));
 
@@ -277,23 +371,38 @@ namespace VpnStar
                         string output;
                         int code = Vpn.Dial(user, pass, out output);
                         if (stop) break;
-                        if (code == 0 && proto == Proto.Smart && speedRejects < MaxSpeedRejects)
+                        if (code == 0 && proto == Proto.Smart && !(speedLevel == SpeedLevels.Length - 1 && levelRejects >= TriesPerLevel))
                         {
                             // Smart protocol: a server with a weak upload is dropped and another one of the pool is tried
-                            Log.D("Checking upload speed through " + ip + " ...");
+                            double required = SpeedLevels[speedLevel];
+                            Log.D("Checking upload speed through " + ip + " (need " + (int)required + " KB/s) ...");
                             double kbps = UploadKBps();
                             if (stop) break;
-                            if (kbps >= 0 && kbps < MinUploadKBps)
+                            if (kbps >= 0 && kbps < required)
                             {
                                 badIps.Add(ip.ToString());
-                                speedRejects++;
                                 roundRejected = true;
+                                levelRejects++;
                                 Log.D("Upload speed to " + ip + " is too low (" + (int)kbps + " KB/s) - trying another server");
+                                if (levelRejects >= TriesPerLevel)
+                                {
+                                    if (speedLevel < SpeedLevels.Length - 1)
+                                    {
+                                        speedLevel++;
+                                        levelRejects = 0;
+                                        badIps.Clear();
+                                        Log.D("Smart: no server reached the speed, lowering the requirement to " + (int)SpeedLevels[speedLevel] + " KB/s");
+                                    }
+                                    else
+                                    {
+                                        Log.D("Smart: no server reached the minimum speed, the next server will be accepted");
+                                    }
+                                }
                                 Vpn.Hangup();
                             }
                             else
                             {
-                                Log.D(kbps >= 0 ? "Upload speed ok (" + (int)kbps + " KB/s)" : "Upload speed check skipped (test server not reachable)");
+                                Log.D(kbps >= 0 ? "Upload speed ok (" + (int)kbps + " KB/s, needed " + (int)required + ")" : "Upload speed check skipped (test server not reachable)");
                             }
                         }
                         if (code == 0 && !roundRejected)
@@ -304,7 +413,7 @@ namespace VpnStar
                             Log.D("Connected");
                             MarkConnected(host, s, active);
                             SetState(VpnState.Connected);
-                            while (!stop && Vpn.IsUp()) Thread.Sleep(1000);
+                            MonitorConnection(s);
                             ClearConnected();
                             Log.D(stop ? "Disconnected" : "Connection ended");
                         }

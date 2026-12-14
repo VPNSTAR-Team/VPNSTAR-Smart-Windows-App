@@ -17,6 +17,7 @@ namespace VpnStar
         public string Dns2 = "";
         public string Psk = "vpnstar";
         public int SstpPort = 443;
+        public int CheckSeconds = 10;          // how fast a dead connection is noticed
         public bool AutoReconnect = true;
         public bool KillSwitch = false;
         public bool Remember = true;
@@ -74,6 +75,8 @@ namespace VpnStar
             s.Dns1 = Get(m, "dns1", s.Dns1);
             s.Dns2 = Get(m, "dns2", s.Dns2);
             s.Psk = Get(m, "psk", s.Psk);
+            int checkSeconds;
+            if (int.TryParse(Get(m, "checks", ""), out checkSeconds)) s.CheckSeconds = Math.Max(3, Math.Min(120, checkSeconds));
             int sstpPort;
             if (int.TryParse(Get(m, "sstpport", ""), out sstpPort)) s.SstpPort = Math.Max(1, Math.Min(65535, sstpPort));
             s.AutoReconnect = Get(m, "auto", "1") == "1";
@@ -92,7 +95,7 @@ namespace VpnStar
                 string[] lines = new string[]
                 {
                     "server=" + s.Server, "country=" + s.Country, "domain1=" + s.Domain1, "domain2=" + s.Domain2,
-                    "mtu=" + s.Mtu, "dns1=" + s.Dns1, "dns2=" + s.Dns2, "psk=" + s.Psk, "sstpport=" + s.SstpPort,
+                    "mtu=" + s.Mtu, "dns1=" + s.Dns1, "dns2=" + s.Dns2, "psk=" + s.Psk, "sstpport=" + s.SstpPort, "checks=" + s.CheckSeconds,
                     "auto=" + (s.AutoReconnect ? "1" : "0"), "kill=" + (s.KillSwitch ? "1" : "0"),
                     "remember=" + (s.Remember ? "1" : "0"), "lang=" + s.Lang, "proto2=" + s.DefaultProto.ToString()
                 };

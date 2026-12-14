@@ -521,10 +521,12 @@ namespace VpnStar
             Grid g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            System.Windows.Shapes.Path globe = Ui.Icon(Icons.Globe, Ui.Red, 20);
-            globe.Margin = new Thickness(0, 0, 10, 0);
-            Grid.SetColumn(globe, 0);
-            g.Children.Add(globe);
+            Border iconHost = new Border();
+            iconHost.Width = 30;
+            iconHost.Margin = new Thickness(0, 0, 8, 0);
+            iconHost.Child = Ui.ServerIcon(country);
+            Grid.SetColumn(iconHost, 0);
+            g.Children.Add(iconHost);
             TextBlock current = Ui.T(Countries.NameOf(country), 14, false, Ui.TextB);
             Grid.SetColumn(current, 1);
             g.Children.Add(current);
@@ -545,8 +547,8 @@ namespace VpnStar
             pop.AllowsTransparency = true;
 
             StackPanel items = new StackPanel();
-            items.Children.Add(CountryItem(Countries.Smart, current, pop));
-            foreach (Country c in Countries.List) items.Children.Add(CountryItem(c.Code, current, pop));
+            items.Children.Add(CountryItem(Countries.Smart, current, iconHost, pop));
+            foreach (Country c in Countries.List) items.Children.Add(CountryItem(c.Code, current, iconHost, pop));
             ScrollViewer sv = new ScrollViewer();
             sv.MaxHeight = 280;
             sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -570,14 +572,22 @@ namespace VpnStar
             return sp;
         }
 
-        private UIElement CountryItem(string code, TextBlock current, Popup pop)
+        private UIElement CountryItem(string code, TextBlock current, Border iconHost, Popup pop)
         {
             Border row = new Border();
             row.CornerRadius = new CornerRadius(10);
             row.Padding = new Thickness(12, 9, 12, 9);
             row.Cursor = Cursors.Hand;
             row.Background = code == country ? Ui.SelectedRow : Brushes.Transparent;
-            row.Child = Ui.T(Countries.NameOf(code), 14, code == country, Ui.TextB);
+            StackPanel rowContent = new StackPanel();
+            rowContent.Orientation = Orientation.Horizontal;
+            Border rowIcon = new Border();
+            rowIcon.Width = 30;
+            rowIcon.Margin = new Thickness(0, 0, 8, 0);
+            rowIcon.Child = Ui.ServerIcon(code);
+            rowContent.Children.Add(rowIcon);
+            rowContent.Children.Add(Ui.T(Countries.NameOf(code), 14, code == country, Ui.TextB));
+            row.Child = rowContent;
             row.MouseEnter += delegate { row.Background = Ui.Soft; };
             row.MouseLeave += delegate { row.Background = code == country ? Ui.SelectedRow : Brushes.Transparent; };
             row.MouseLeftButtonUp += delegate
@@ -586,6 +596,7 @@ namespace VpnStar
                 S.Country = code;
                 Save();
                 current.Text = Countries.NameOf(code);
+                iconHost.Child = Ui.ServerIcon(code);
                 if (serversSummary != null) serversSummary.Text = SummaryText();
                 pop.IsOpen = false;
             };
@@ -667,6 +678,11 @@ namespace VpnStar
             {
                 int n;
                 if (int.TryParse(v, out n)) S.Mtu = Math.Max(576, Math.Min(1500, n));
+            }));
+            c2.Children.Add(Field("check_seconds", S.CheckSeconds.ToString(), delegate (string v)
+            {
+                int n;
+                if (int.TryParse(v, out n)) S.CheckSeconds = Math.Max(3, Math.Min(120, n));
             }));
             c2.Children.Add(Field("dns1", S.Dns1, delegate (string v) { S.Dns1 = v.Trim(); }));
             c2.Children.Add(Field("dns2", S.Dns2, delegate (string v) { S.Dns2 = v.Trim(); }));
