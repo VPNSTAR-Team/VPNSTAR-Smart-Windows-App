@@ -1,6 +1,6 @@
 ; Inno Setup script - builds "VPNSTAR Smart Windows App.exe"
 #define MyAppName "VPN STAR"
-#define MyAppVersion "1.3.3"
+#define MyAppVersion "1.3.4"
 
 [Setup]
 AppId={{7B1A5C3E-4D2F-4B8A-9E61-5C0A2F7D3B14}
@@ -23,6 +23,11 @@ SolidCompression=yes
 PrivilegesRequired=admin
 WizardStyle=modern
 VersionInfoVersion={#MyAppVersion}
+VersionInfoCompany=VPN STAR
+VersionInfoDescription=VPN STAR Smart Windows App Setup
+VersionInfoCopyright=Copyright (c) VPN STAR
+VersionInfoProductVersion={#MyAppVersion}
+AppCopyright=Copyright (c) VPN STAR
 VersionInfoProductName={#MyAppName}
 
 [Languages]

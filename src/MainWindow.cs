@@ -42,6 +42,7 @@ namespace VpnStar
         public MainWindow()
         {
             S = Store.Load();
+            Log.SetDomains(S.Domain1, S.Domain2, S.Server);
             Str.Lang = S.Lang;
             bool foundLogin = Store.LoadLogin(out user, out pass);
             saveLogin = S.Remember;
@@ -647,6 +648,12 @@ namespace VpnStar
             return Ui.Labeled(Str.Get(labelKey), Ui.FieldBox(Ui.Tb(value, true, delegate (string v) { set(v); Save(); }), null));
         }
 
+        /// <summary>Like Field, but the content is shown as dots (used for the server domains).</summary>
+        private UIElement SecretField(string labelKey, string value, Action<string> set)
+        {
+            return Ui.Labeled(Str.Get(labelKey), Ui.FieldBox(Ui.Pb(value, delegate (string v) { set(v); Save(); }), null));
+        }
+
         private UIElement BuildSettings()
         {
             StackPanel sp = new StackPanel();
@@ -663,8 +670,8 @@ namespace VpnStar
 
             StackPanel c1 = new StackPanel();
             c1.Children.Add(Field("server", S.Server, delegate (string v) { S.Server = v.Trim(); }));
-            c1.Children.Add(Field("domain1", S.Domain1, delegate (string v) { S.Domain1 = v.Trim(); }));
-            c1.Children.Add(Field("domain2", S.Domain2, delegate (string v) { S.Domain2 = v.Trim(); }));
+            c1.Children.Add(SecretField("domain1", S.Domain1, delegate (string v) { S.Domain1 = v.Trim(); }));
+            c1.Children.Add(SecretField("domain2", S.Domain2, delegate (string v) { S.Domain2 = v.Trim(); }));
             c1.Children.Add(Field("psk", S.Psk, delegate (string v) { S.Psk = v; }));
             c1.Children.Add(Field("sstp_port", S.SstpPort.ToString(), delegate (string v)
             {

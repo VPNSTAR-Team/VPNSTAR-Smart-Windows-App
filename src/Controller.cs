@@ -318,6 +318,7 @@ namespace VpnStar
 
         private void RunLoop(Proto proto, string user, string pass, AppSettings s)
         {
+            Log.SetDomains(s.Domain1, s.Domain2, s.Server);
             Log.Clear();
             badIps.Clear();
             speedLevel = 0;
